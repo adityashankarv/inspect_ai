@@ -1,8 +1,11 @@
+import collections.abc
+import typing
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Set, Union
 
+import pytest
 from pydantic import BaseModel, Field
 from test_helpers.tools import addition
 from typing_extensions import TypedDict
@@ -68,6 +71,58 @@ def test_json_schema():
     assert json_schema(Literal["alpha", "bravo"]) == JSONSchema(
         type="string", enum=["alpha", "bravo"]
     )
+
+
+@pytest.mark.parametrize(
+    "type_hint",
+    [
+        list[int],
+        typing.Sequence[int],
+        typing.MutableSequence[int],
+        collections.abc.Sequence[int],
+        collections.abc.MutableSequence[int],
+        typing.AbstractSet[int],
+        typing.MutableSet[int],
+        collections.abc.Set[int],
+        frozenset[int],
+        typing.FrozenSet[int],
+    ],
+)
+def test_json_schema_abstract_array_types(type_hint: Any) -> None:
+    assert json_schema(type_hint) == JSONSchema(
+        type="array", items=JSONSchema(type="integer")
+    )
+
+
+@pytest.mark.parametrize(
+    "type_hint",
+    [
+        dict[str, int],
+        typing.Mapping[str, int],
+        typing.MutableMapping[str, int],
+        collections.abc.Mapping[str, int],
+        collections.abc.MutableMapping[str, int],
+    ],
+)
+def test_json_schema_abstract_object_types(type_hint: Any) -> None:
+    assert json_schema(type_hint) == JSONSchema(
+        type="object", additionalProperties=JSONSchema(type="integer")
+    )
+
+
+def test_sequence_of_dataclasses() -> None:
+    def plot(points: typing.Sequence[Point]) -> str:
+        """Plot points.
+
+        Args:
+            points: Points to plot.
+        """
+        return ""
+
+    info = parse_tool_info(plot)
+    points = info.parameters.properties["points"]
+    assert points.type == "array"
+    assert points.items == cls_json_schema(Point)
 
 
 def test_cls_json_schema() -> None:

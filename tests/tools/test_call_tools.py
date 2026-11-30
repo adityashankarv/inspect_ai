@@ -1,8 +1,24 @@
+import collections.abc
 import datetime
 from dataclasses import dataclass, field
 from datetime import date, time, timezone
 from enum import Enum
-from typing import Any, Callable, Dict, List, Literal, Optional, Set, Tuple, Union
+from typing import (
+    AbstractSet,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Literal,
+    Mapping,
+    MutableMapping,
+    MutableSequence,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+    Union,
+)
 
 import anyio
 import pytest
@@ -204,6 +220,49 @@ def complex_tool():
         }
 
     return complex_tool
+
+
+@tool
+def abstract_collections_tool():
+    async def abstract_collections_tool(
+        concrete_list: list[MyDataClass],
+        concrete_dict: dict[str, MyDataClass],
+        sequence: Sequence[MyDataClass],
+        abc_sequence: collections.abc.Sequence[MyDataClass],
+        mutable_sequence: MutableSequence[int],
+        abstract_set: AbstractSet[str],
+        frozen: frozenset[int],
+        mapping: Mapping[str, MyDataClass],
+        mutable_mapping: MutableMapping[str, int],
+    ) -> str:
+        """Report the runtime types of abstract collection parameters.
+
+        Args:
+            concrete_list: A list of dataclasses.
+            concrete_dict: A dict of dataclasses.
+            sequence: A sequence of dataclasses.
+            abc_sequence: A collections.abc sequence of dataclasses.
+            mutable_sequence: A mutable sequence of integers.
+            abstract_set: An abstract set of strings.
+            frozen: A frozenset of integers.
+            mapping: A mapping of dataclasses.
+            mutable_mapping: A mutable mapping of integers.
+        """
+        return repr(
+            {
+                "concrete_list": concrete_list,
+                "concrete_dict": concrete_dict,
+                "sequence": sequence,
+                "abc_sequence": abc_sequence,
+                "mutable_sequence": mutable_sequence,
+                "abstract_set": abstract_set,
+                "frozen": frozen,
+                "mapping": mapping,
+                "mutable_mapping": mutable_mapping,
+            }
+        )
+
+    return abstract_collections_tool
 
 
 @tool
@@ -426,6 +485,76 @@ async def test_recursive_dataclass_arguments(children, expected):
     assert isinstance(messages[-1], ChatMessageTool)
     assert messages[-1].error is None
     assert messages[-1].content == expected
+
+
+def test_abstract_collections_schema():
+    properties = ToolDef(abstract_collections_tool()).parameters.properties
+    dataclass_schema = properties["concrete_list"].items
+    assert dataclass_schema is not None
+    assert dataclass_schema.type == "object"
+    for name in ["sequence", "abc_sequence"]:
+        assert properties[name].type == "array"
+        assert properties[name].items == dataclass_schema
+    assert properties["mutable_sequence"].type == "array"
+    assert properties["abstract_set"].type == "array"
+    assert properties["frozen"].type == "array"
+    for name in ["concrete_dict", "mapping"]:
+        assert properties[name].type == "object"
+        assert properties[name].additionalProperties == dataclass_schema
+    assert properties["mutable_mapping"].type == "object"
+
+
+async def test_abstract_collections_arguments():
+    dc = {"value": 1, "flag": True}
+    args = {
+        "concrete_list": [dc],
+        "concrete_dict": {"k": dc},
+        "sequence": [dc],
+        "abc_sequence": [dc],
+        "mutable_sequence": [1, 2],
+        "abstract_set": ["a", "b"],
+        "frozen": [1, 2, 2],
+        "mapping": {"k": dc},
+        "mutable_mapping": {"k": 3},
+    }
+    call = make_call("abstract_collections_tool", args)
+
+    messages, _ = await execute_tools(
+        [ChatMessageAssistant(content=[], tool_calls=[call])],
+        [ToolDef(abstract_collections_tool())],
+    )
+
+    assert isinstance(messages[-1], ChatMessageTool)
+    assert messages[-1].error is None
+    result = eval(messages[-1].content)
+    expected_dc = MyDataClass(value=1.0, flag=True)
+    assert result == {
+        "concrete_list": [expected_dc],
+        "concrete_dict": {"k": expected_dc},
+        "sequence": [expected_dc],
+        "abc_sequence": [expected_dc],
+        "mutable_sequence": [1, 2],
+        "abstract_set": {"a", "b"},
+        "frozen": frozenset({1, 2}),
+        "mapping": {"k": expected_dc},
+        "mutable_mapping": {"k": 3},
+    }
+    assert isinstance(result["frozen"], frozenset)
+    assert isinstance(result["sequence"][0].value, float)
+
+
+async def test_abstract_collection_argument_validated():
+    call = make_call("abstract_collections_tool", {"sequence": "1,2"})
+
+    messages, _ = await execute_tools(
+        [ChatMessageAssistant(content=[], tool_calls=[call])],
+        [ToolDef(abstract_collections_tool())],
+    )
+
+    assert isinstance(messages[-1], ChatMessageTool)
+    assert messages[-1].error is not None
+    assert messages[-1].error.type == "parsing"
+    assert "'1,2' is not of type 'array'" in messages[-1].error.message
 
 
 async def test_deeply_nested_dict_arguments_rejected_as_parse_error():
